@@ -1,9 +1,11 @@
 """Smoke check for the scan page without a printer: python3 test_scan.py"""
 import base64
 import json
+import tempfile
 import threading
 import urllib.error
 import urllib.request
+from pathlib import Path
 from http.server import ThreadingHTTPServer
 
 import scan
@@ -14,6 +16,7 @@ FAKE_JPEG = base64.b64decode(
 )
 scan.PRINTER_IP = "127.0.0.1"
 scan.scan = lambda dpi: FAKE_JPEG  # no printer needed
+scan.SAVE_DIR = Path(tempfile.mkdtemp(), "scans")  # keep test scans out of the real folder
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), scan.Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -39,6 +42,9 @@ assert fetch(f"/file/{scan_id}.jpg")[1] == FAKE_JPEG
 status, body, headers = fetch(f"/file/{scan_id}.pdf")
 assert body.startswith(b"%PDF-") and FAKE_JPEG in body and headers["Content-Disposition"].endswith('.pdf"')
 assert b"/Width 16 /Height 8" in body and b"/MediaBox [0 0 3.84 1.92]" in body  # 16 x 8 px at 300 dpi
+
+saved = list(scan.SAVE_DIR.glob("scan-*.pdf"))  # a copy stays on the server computer
+assert saved and saved[0].read_bytes().startswith(b"%PDF-")
 
 for _ in range(6):  # only the last 5 scans are kept
     fetch("/scan?dpi=150", "POST")

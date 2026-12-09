@@ -32,6 +32,7 @@ PORT = 7226
 SCAN = "http://schemas.microsoft.com/windows/2006/08/wdp/scan"
 WIDTH, HEIGHT = 8268, 11680  # A4 in 1/1000 inch; the glass is 8500 x 11680
 RESOLUTIONS = ("150", "300", "600")  # the only values the printer accepts
+SAVE_DIR = Path(__file__).with_name("scans")  # every scan is also kept here as a PDF
 
 # ponytail: the last 5 scans live in memory only; write them to disk if they must survive a restart.
 scans = {}  # scan id -> (file name without extension, JPEG bytes, dpi)
@@ -198,6 +199,15 @@ def share_addresses():
     return [f"http://{host}:{PORT}" for host in (name, ip) if host]
 
 
+def save_copy(name, jpeg, dpi):
+    """Keep the scan as a PDF on this computer; a failure here must not lose the scan itself."""
+    try:
+        SAVE_DIR.mkdir(exist_ok=True)
+        Path(SAVE_DIR, name + ".pdf").write_bytes(to_pdf(jpeg, dpi))
+    except (OSError, RuntimeError) as error:
+        print(f"스캔 파일 저장 실패 ({SAVE_DIR}): {error}", file=sys.stderr)
+
+
 class Server(ThreadingHTTPServer):
     # On Windows this socket option lets a second copy share the port silently.
     allow_reuse_address = sys.platform != "win32"
@@ -253,8 +263,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply_json(502, error=str(error))
         finally:
             scanner_busy.release()
+        name = time.strftime("scan-%Y%m%d-%H%M%S")
+        save_copy(name, jpeg, dpi)
         scan_id = secrets.token_urlsafe(12)  # unguessable, so others on the network cannot fetch it
-        scans[scan_id] = (time.strftime("scan-%Y%m%d-%H%M%S"), jpeg, dpi)
+        scans[scan_id] = (name, jpeg, dpi)
         while len(scans) > 5:
             del scans[next(iter(scans))]
         self.reply_json(200, id=scan_id)
@@ -342,7 +354,8 @@ PAGE = """<!doctype html>
     </div>
   </section>
 
-  <footer>같은 와이파이의 다른 기기에서 열기: {{ADDRESSES}}</footer>
+  <footer>같은 와이파이의 다른 기기에서 열기: {{ADDRESSES}}<br>
+  스캔은 서버 컴퓨터의 scans 폴더에도 PDF로 저장됩니다.</footer>
 </main>
 <script>
   const form = document.querySelector('form');
@@ -398,6 +411,7 @@ if __name__ == "__main__":
     print(f"프린터: {PRINTER_IP}")
     print(f"스캐너 페이지: {local}")
     print("다른 기기에서:", " 또는 ".join(share_addresses()))
+    print(f"스캔 파일 보관: {SAVE_DIR}")
     print("종료: Ctrl+C")
     if sys.stdout.isatty():  # opened by a person in Terminal, not by a background launcher
         webbrowser.open(local)
