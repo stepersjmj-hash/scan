@@ -35,8 +35,11 @@ python3 test_scan.py   # 마지막에 "ok"가 찍혀야 함
 
 ### 커밋·배포 전
 - 사용법·기능이 바뀌었으면 README.md 갱신
-- 커밋·푸시 후 옵시디언 일지 갱신: `bash "/Volumes/기타/Obsidian/MJ/프로젝트/_generate.sh"`,
-  스펙 문서 `프로젝트/scan 스펙.md`도 갱신
+- 커밋·푸시 후 옵시디언 일지 갱신 (GitHub에서 커밋을 읽으므로 푸시가 먼저):
+  - 맥: `bash "/Volumes/기타/Obsidian/MJ/프로젝트/_generate.sh"`
+  - 윈도우: 볼트는 `\\mjj\기타\Obsidian\MJ`. `pwsh "\\mjj\기타\Obsidian\MJ\프로젝트\_generate.ps1"`
+    (`gh` 로그인과 PowerShell 7 필요. 기본 PowerShell 5.1은 `utf8NoBOM`을 몰라 실패)
+- 스펙 문서 `프로젝트/scan 스펙.md`도 갱신 (윈도우: `\\mjj\기타\Obsidian\MJ\프로젝트\scan 스펙.md`)
 
 ## 데이터 소스·외부 의존
 
