@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Scan page for a Canon G3010 series printer (tested on a G3915) on Wi-Fi.
 
-macOS has no built-in WSD scan client and Canon ships no Mac scan driver for
-this model, so this talks to the printer's WSD scan service directly and
-serves a small web page for it.
+Canon ships no Mac scan driver for this model and the printer has no AirScan,
+so this talks to the printer's WSD scan service directly and serves a small web
+page for it. Runs on Windows or macOS with the standard library only.
 
 Run:   python3 scan.py                 (finds the printer on the network)
        python3 scan.py 192.168.0.10    (or name the printer's address)
-Open:  http://localhost:7226 on this Mac, or the address shown at the bottom
-       of the page from any other device on the same network.
+       pyw scan.py 192.168.0.10        (Windows, no console; output goes to scan.log)
+Open:  http://localhost:7226 on this computer, or the address shown at the
+       bottom of the page from any other device on the same network.
 """
 import errno
 import json
@@ -17,7 +18,6 @@ import secrets
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
@@ -34,7 +34,7 @@ WIDTH, HEIGHT = 8268, 11680  # A4 in 1/1000 inch; the glass is 8500 x 11680
 RESOLUTIONS = ("150", "300", "600")  # the only values the printer accepts
 
 # ponytail: the last 5 scans live in memory only; write them to disk if they must survive a restart.
-scans = {}  # scan id -> (file name without extension, JPEG bytes)
+scans = {}  # scan id -> (file name without extension, JPEG bytes, dpi)
 scanner_busy = threading.Lock()  # the printer runs one scan job at a time
 
 
@@ -134,31 +134,73 @@ def scan(dpi):
     return data[start : end + 2]
 
 
-def to_pdf(jpeg):
-    """Wrap the JPEG in a one-page PDF with macOS's own sips (keeps page size, no re-compression)."""
-    with tempfile.TemporaryDirectory() as folder:
-        source, target = Path(folder, "scan.jpg"), Path(folder, "scan.pdf")
-        source.write_bytes(jpeg)
-        subprocess.run(
-            ["sips", "-s", "format", "pdf", str(source), "--out", str(target)],
-            check=True,
-            capture_output=True,
-        )
-        return target.read_bytes()
+def jpeg_size(jpeg):
+    """Return (width, height, colour components) from the JPEG's frame header."""
+    i = 2  # after the start marker
+    while i + 9 < len(jpeg) and jpeg[i] == 0xFF:
+        marker = jpeg[i + 1]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):  # a frame header
+            height = int.from_bytes(jpeg[i + 5 : i + 7], "big")
+            width = int.from_bytes(jpeg[i + 7 : i + 9], "big")
+            return width, height, jpeg[i + 9]
+        i += 2 + int.from_bytes(jpeg[i + 2 : i + 4], "big")
+    raise RuntimeError("스캔 이미지의 크기를 읽지 못함")
+
+
+def to_pdf(jpeg, dpi):
+    """Wrap the JPEG unchanged in a one-page PDF sized to the paper (no re-compression)."""
+    width, height, components = jpeg_size(jpeg)
+    colors = {1: "/DeviceGray", 3: "/DeviceRGB", 4: "/DeviceCMYK"}
+    if components not in colors:
+        raise RuntimeError("지원하지 않는 이미지 색상 형식")
+    page_w, page_h = width * 72 / int(dpi), height * 72 / int(dpi)  # PDF points
+    drawing = f"q {page_w:.2f} 0 0 {page_h:.2f} 0 0 cm /Im0 Do Q".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2f} {page_h:.2f}]"
+        " /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>".encode(),
+        f"<< /Type /XObject /Subtype /Image /Width {width} /Height {height}"
+        f" /ColorSpace {colors[components]} /BitsPerComponent 8 /Filter /DCTDecode"
+        f" /Length {len(jpeg)} >>\nstream\n".encode() + jpeg + b"\nendstream",
+        f"<< /Length {len(drawing)} >>\nstream\n".encode() + drawing + b"\nendstream",
+    ]
+    pdf, offsets = bytearray(b"%PDF-1.4\n"), []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    pdf += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    pdf += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(pdf)
+
+
+def host_name():
+    """This computer's name as other devices on the network can reach it."""
+    if sys.platform == "darwin":  # the Bonjour name, e.g. my-mac.local
+        name = subprocess.run(
+            ["scutil", "--get", "LocalHostName"], capture_output=True, text=True
+        ).stdout.strip()
+        return name and name + ".local"
+    return socket.gethostname()  # Windows: the PC name
 
 
 def share_addresses():
     """Addresses other devices on the same network can open."""
-    name = subprocess.run(
-        ["scutil", "--get", "LocalHostName"], capture_output=True, text=True
-    ).stdout.strip()
+    name = host_name()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         try:
             probe.connect((PRINTER_IP, 80))  # sends nothing; finds the interface facing the printer
             ip = probe.getsockname()[0]
         except OSError:
             ip = ""
-    return [f"http://{host}:{PORT}" for host in (name and name + ".local", ip) if host]
+    return [f"http://{host}:{PORT}" for host in (name, ip) if host]
+
+
+class Server(ThreadingHTTPServer):
+    # On Windows this socket option lets a second copy share the port silently.
+    allow_reuse_address = sys.platform != "win32"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -183,9 +225,13 @@ class Handler(BaseHTTPRequestHandler):
             page = PAGE.replace("{{ADDRESSES}}", addresses).replace("{{PRINTER}}", PRINTER_IP)
             self.reply(200, "text/html; charset=utf-8", page.encode())
         elif file and file.group(1) in scans:
-            name, jpeg = scans[file.group(1)]
+            name, jpeg, dpi = scans[file.group(1)]
             if file.group(2) == "pdf":
-                self.reply(200, "application/pdf", to_pdf(jpeg), name + ".pdf")
+                try:
+                    pdf = to_pdf(jpeg, dpi)
+                except RuntimeError as error:
+                    return self.reply_json(500, error=str(error))
+                self.reply(200, "application/pdf", pdf, name + ".pdf")
             else:
                 download = name + ".jpg" if "download" in parse_qs(url.query) else None
                 self.reply(200, "image/jpeg", jpeg, download)
@@ -208,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             scanner_busy.release()
         scan_id = secrets.token_urlsafe(12)  # unguessable, so others on the network cannot fetch it
-        scans[scan_id] = (time.strftime("scan-%Y%m%d-%H%M%S"), jpeg)
+        scans[scan_id] = (time.strftime("scan-%Y%m%d-%H%M%S"), jpeg, dpi)
         while len(scans) > 5:
             del scans[next(iter(scans))]
         self.reply_json(200, id=scan_id)
@@ -334,11 +380,15 @@ PAGE = """<!doctype html>
 
 
 if __name__ == "__main__":
+    if sys.stdout is None or sys.stderr is None:  # started by pythonw on Windows: no console
+        # ponytail: one log per start, overwritten each time; rotate it if the PC never restarts.
+        log = open(Path(__file__).with_name("scan.log"), "w", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = log
     local = f"http://localhost:{PORT}"
     try:
-        server = ThreadingHTTPServer(("", PORT), Handler)  # "" = reachable from the whole local network
+        server = Server(("", PORT), Handler)  # "" = reachable from the whole local network
     except OSError as error:
-        if error.errno != errno.EADDRINUSE:
+        if error.errno not in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
             raise
         webbrowser.open(local)
         sys.exit(f"이미 실행 중: {local}")

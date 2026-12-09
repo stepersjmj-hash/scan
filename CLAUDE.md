@@ -1,14 +1,17 @@
-# scan — Canon G3010 시리즈 맥 스캐너
+# scan — Canon G3010 시리즈 네트워크 스캐너
 
-Canon G3010 시리즈 복합기(G3915에서 확인)를 맥에서 와이파이로 스캔하는 작은 웹 서버.
+Canon G3010 시리즈 복합기(G3915에서 확인)를 와이파이로 스캔하는 작은 웹 서버.
+주 사용 형태: 항상 켜진 윈도우 PC에서 `pyw scan.py <프린터IP>`로 상시 실행하고, 맥·윈도우·휴대폰은 브라우저로 접속.
+맥에서 필요할 때 `python3 scan.py`로 띄워도 된다.
 Canon이 맥 스캔 드라이버를 주지 않고 AirScan도 없어서, 프린터의 WSD 스캔 서비스를 SOAP로 직접 호출한다.
 Python 3 표준 라이브러리만 쓴다 (외부 패키지 없음). 사용법은 README.md.
 
 ## 파일 구성
 
 - `scan.py` — 전부 한 파일: 프린터 찾기(WS-Discovery), WSD 스캔(`CreateScanJob` → `RetrieveImage`),
-  PDF 변환(`sips`), HTTP 서버(포트 7226), HTML 페이지(`PAGE` 문자열)
-- `test_scan.py` — 프린터 없이 돌리는 점검. `scan.scan`, `scan.to_pdf`를 가짜로 바꿔 HTTP 동작만 본다
+  PDF 변환(JPEG를 그대로 감싸는 PDF를 직접 작성), HTTP 서버(포트 7226), HTML 페이지(`PAGE` 문자열)
+- `test_scan.py` — 프린터 없이 돌리는 점검. `scan.scan`만 작은 실제 JPEG를 돌려주게 바꾸고,
+  HTTP 동작과 PDF 만들기를 확인한다
 - `README.md` — 사용자용 설명서 (한국어)
 
 ## 반복 작업
@@ -19,6 +22,7 @@ python3 scan.py               # 프린터 자동 탐색
 python3 scan.py 192.168.0.10  # 주소 직접 지정
 ```
 브라우저에서 `http://localhost:7226`. 터미널에서 실행했을 때만 브라우저가 자동으로 열린다 (`isatty`).
+윈도우 상시 실행: 시작 프로그램 폴더(`shell:startup`)에 `pyw "C:\scan\scan.py" <프린터IP>` 바로 가기 (README 참고).
 
 ### 변경 후 점검
 ```bash
@@ -36,7 +40,7 @@ python3 test_scan.py   # 마지막에 "ok"가 찍혀야 함
 
 - 프린터 WSD 엔드포인트: `http://<프린터IP>/wsd/scanservice.cgi`
 - 탐색: UDP 멀티캐스트 `239.255.255.250:3702`, `wscn:ScanDeviceType` 탐색 요청
-- macOS 명령: `sips` (JPEG→PDF), `scutil --get LocalHostName` (공유 주소 표시). 맥 전용.
+- 외부 명령: 맥에서만 `scutil --get LocalHostName` (공유 주소 표시). 윈도우는 `socket.gethostname()`.
 - 저장소: https://github.com/stepersjmj-hash/scan
 
 ## 관례
@@ -58,3 +62,9 @@ python3 test_scan.py   # 마지막에 "ok"가 찍혀야 함
   시스템 설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 허용.
 - **스캔은 메모리에만** 최근 5개 보관. 재시작하면 사라진다.
 - 포트가 이미 쓰이면 새로 띄우지 않고 기존 페이지를 브라우저로 연 뒤 종료한다.
+  윈도우에서는 `SO_REUSEADDR`이 두 번째 실행을 같은 포트에 조용히 붙여 버리므로 `Server.allow_reuse_address`를 끈다.
+- **`pythonw`(`pyw`)로 실행하면 `sys.stdout`/`sys.stderr`가 `None`**이라 print와 요청 로그가 죽는다.
+  시작할 때 둘을 `scan.log`로 돌린다 (시작마다 덮어씀, `.gitignore`에 있음).
+- **윈도우 방화벽 규칙은 실행 파일별**이다. `python.exe`로 허용해도 `pythonw.exe`는 따로 허용해야 한다.
+- **PDF 쪽 크기**는 JPEG 픽셀 수 × 72 / 스캔 dpi. dpi는 스캔할 때 `scans`에 함께 저장한다.
+- 윈도우 실기기 동작(탐색·방화벽·자동 실행)은 아직 확인하지 않았다. 맥에서 `sys.stdout=None` 흉내로만 확인.
