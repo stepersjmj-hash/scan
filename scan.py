@@ -39,10 +39,22 @@ scans = {}  # scan id -> (file name without extension, JPEG bytes, dpi)
 scanner_busy = threading.Lock()  # the printer runs one scan job at a time
 
 
+def local_addresses():
+    """This computer's IPv4 addresses, one per network it is on (Wi-Fi, Ethernet, VPN)."""
+    try:
+        found = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+    except OSError:
+        return []
+    return sorted({info[4][0] for info in found if not info[4][0].startswith("127.")})
+
+
 def find_printer():
     """Ask the local network (WS-Discovery) for a WSD scanner and return its address."""
     # ponytail: takes the first WSD scanner that answers; with several on one
     # network, name the printer's address on the command line instead.
+    # The probe goes out on every network: with a VPN such as Tailscale on, Windows
+    # sends multicast to the VPN by default and the printer never hears it.
+    interfaces = ["0.0.0.0"] + local_addresses()  # 0.0.0.0 = the system's default choice
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         udp.settimeout(1)
         for _ in range(4):  # UDP can drop, and the printer skips some probes
@@ -58,16 +70,23 @@ def find_printer():
                 "<wsd:Probe><wsd:Types>wscn:ScanDeviceType</wsd:Types></wsd:Probe>"
                 "</soap:Body></soap:Envelope>"
             )
+            sent = False
+            for interface in interfaces:
+                try:
+                    udp.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface))
+                    udp.sendto(probe.encode(), ("239.255.255.250", 3702))
+                    sent = True
+                except OSError:  # this network cannot send multicast
+                    pass
+            if not sent:  # no network at all
+                break
             try:
-                udp.sendto(probe.encode(), ("239.255.255.250", 3702))
                 while True:
                     data, (address, _) = udp.recvfrom(8192)
                     if b"ScanDeviceType" in data:
                         return address
-            except socket.timeout:
+            except OSError:  # the timeout, or an error from one network: probe again
                 pass
-            except OSError:  # no network
-                break
     return ""
 
 
