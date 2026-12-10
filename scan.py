@@ -338,8 +338,8 @@ PAGE = """<!doctype html>
       <legend>해상도</legend>
       <div class="choices">
         <label><input type="radio" name="dpi" value="150"><b>150</b><small>빠름</small></label>
-        <label><input type="radio" name="dpi" value="300" checked><b>300</b><small>표준</small></label>
-        <label><input type="radio" name="dpi" value="600"><b>600</b><small>고화질</small></label>
+        <label><input type="radio" name="dpi" value="300"><b>300</b><small>표준</small></label>
+        <label><input type="radio" name="dpi" value="600" checked><b>600</b><small>고화질</small></label>
       </div>
     </fieldset>
     <button type="submit">스캔 시작</button>
