@@ -32,7 +32,7 @@ PORT = 7226
 SCAN = "http://schemas.microsoft.com/windows/2006/08/wdp/scan"
 WIDTH, HEIGHT = 8268, 11680  # A4 in 1/1000 inch; the glass is 8500 x 11680
 RESOLUTIONS = ("150", "300", "600")  # the only values the printer accepts
-SAVE_DIR = Path(__file__).with_name("scans")  # every scan is also kept here as a PDF
+SAVE_DIR = Path(__file__).with_name("scans")  # every scan is also kept here as a JPG
 
 # ponytail: the last 5 scans live in memory only; write them to disk if they must survive a restart.
 scans = {}  # scan id -> (file name without extension, JPEG bytes, dpi)
@@ -199,12 +199,12 @@ def share_addresses():
     return [f"http://{host}:{PORT}" for host in (name, ip) if host]
 
 
-def save_copy(name, jpeg, dpi):
-    """Keep the scan as a PDF on this computer; a failure here must not lose the scan itself."""
+def save_copy(name, jpeg):
+    """Keep the scan as the printer's JPEG on this computer; a failure here must not lose the scan itself."""
     try:
         SAVE_DIR.mkdir(exist_ok=True)
-        Path(SAVE_DIR, name + ".pdf").write_bytes(to_pdf(jpeg, dpi))
-    except (OSError, RuntimeError) as error:
+        Path(SAVE_DIR, name + ".jpg").write_bytes(jpeg)
+    except OSError as error:
         print(f"스캔 파일 저장 실패 ({SAVE_DIR}): {error}", file=sys.stderr)
 
 
@@ -264,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             scanner_busy.release()
         name = time.strftime("scan-%Y%m%d-%H%M%S")
-        save_copy(name, jpeg, dpi)
+        save_copy(name, jpeg)
         scan_id = secrets.token_urlsafe(12)  # unguessable, so others on the network cannot fetch it
         scans[scan_id] = (name, jpeg, dpi)
         while len(scans) > 5:
@@ -355,7 +355,7 @@ PAGE = """<!doctype html>
   </section>
 
   <footer>같은 와이파이의 다른 기기에서 열기: {{ADDRESSES}}<br>
-  스캔은 서버 컴퓨터의 scans 폴더에도 PDF로 저장됩니다.</footer>
+  스캔은 서버 컴퓨터의 scans 폴더에도 JPG로 저장됩니다.</footer>
 </main>
 <script>
   const form = document.querySelector('form');

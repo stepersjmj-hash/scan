@@ -43,8 +43,8 @@ status, body, headers = fetch(f"/file/{scan_id}.pdf")
 assert body.startswith(b"%PDF-") and FAKE_JPEG in body and headers["Content-Disposition"].endswith('.pdf"')
 assert b"/Width 16 /Height 8" in body and b"/MediaBox [0 0 3.84 1.92]" in body  # 16 x 8 px at 300 dpi
 
-saved = list(scan.SAVE_DIR.glob("scan-*.pdf"))  # a copy stays on the server computer
-assert saved and saved[0].read_bytes().startswith(b"%PDF-")
+saved = list(scan.SAVE_DIR.glob("scan-*.jpg"))  # the printer's JPEG stays on the server computer
+assert saved and saved[0].read_bytes() == FAKE_JPEG
 
 for _ in range(6):  # only the last 5 scans are kept
     fetch("/scan?dpi=150", "POST")
